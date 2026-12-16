@@ -1,0 +1,59 @@
+name: Build iOS IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch source from upstream
+        run: |
+          git clone --depth 1 https://github.com/wlx219/huangguo-vip-app.git upstream
+          rsync -a --exclude .git --exclude .github upstream/ ./
+          rm -rf upstream
+          ls -la
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+          cache: true
+      - name: Flutter pub get
+        run: flutter pub get
+      - name: Build iOS (no codesign)
+        run: flutter build ios --release --no-codesign
+      - name: Package unsigned IPA
+        run: |
+          cd build/ios/iphoneos
+          mkdir -p Payload
+          cp -r Runner.app Payload/
+          zip -qry huangguo-vip-unsigned.ipa Payload
+          ls -lh huangguo-vip-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: huangguo-vip-ipa
+          path: build/ios/iphoneos/huangguo-vip-unsigned.ipa
+          retention-days: 30
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd build/ios/iphoneos
+          shasum -a 256 huangguo-vip-unsigned.ipa > SHA256SUMS.txt
+          tag="v0.1.0"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" huangguo-vip-unsigned.ipa SHA256SUMS.txt --clobber
+          else
+            gh release create "$tag" huangguo-vip-unsigned.ipa SHA256SUMS.txt \
+              --title "黄果VIP去广告版 iOS 未签名 IPA" \
+              --notes "未签名 IPA，用 AltStore / Sideloadly 自签后安装。免费证书 7 天续签一次。"
+          fi
